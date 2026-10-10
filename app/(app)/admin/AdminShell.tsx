@@ -12,6 +12,7 @@ const TABS = [
   { href: "/admin/colaboradores", label: "Colaboradores" },
   { href: "/admin/periodos", label: "Períodos" },
   { href: "/admin/liquidaciones", label: "Liquidaciones" },
+  { href: "/admin/rentabilidad", label: "Rentabilidad" },
   { href: "/admin/auditoria", label: "Auditoría" },
   { href: "/admin/usuarios-consulta", label: "Usuarios de consulta" },
   { href: "/admin/usuarios-empaque", label: "Usuarios de empaque" },
