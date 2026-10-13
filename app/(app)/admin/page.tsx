@@ -1,4 +1,5 @@
 import { getDashboardData } from "@/lib/actions/dashboard";
+import { EmployeeBars } from "./EmployeeBars";
 
 function fmtCOP(n: number) {
   return "$" + Math.round(n || 0).toLocaleString("es-CO");
@@ -61,11 +62,7 @@ export default async function DashboardPage() {
           {d.topEmployees.length === 0 ? (
             <div className="text-sm text-[var(--muted)] py-3 text-center">Sin registros todavía en este corte.</div>
           ) : (
-            <div className="max-h-64 overflow-y-auto pr-1">
-              {d.topEmployees.map((e) => (
-                <BarRow key={e.name} label={e.name} value={fmtCOP(e.total)} pct={(e.total / d.topEmployees[0].total) * 100} />
-              ))}
-            </div>
+            <EmployeeBars employees={d.topEmployees} />
           )}
         </div>
         <div className="app-card p-4">

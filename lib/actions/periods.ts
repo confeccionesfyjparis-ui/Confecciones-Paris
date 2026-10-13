@@ -6,6 +6,7 @@ import { requireAdmin } from "@/lib/auth";
 import { insertAudit } from "@/lib/audit";
 import { nextAvailablePeriodRange } from "@/lib/dates";
 import { novedadSign } from "@/lib/constants";
+import { ensureFixedSettlements } from "@/lib/fixed";
 
 
 export async function getPeriods() {
@@ -42,7 +43,15 @@ export async function openNextPeriod() {
       [start, end]
     );
 
-    await insertAudit(client, "admin", session.name, "Período abierto", `${start} a ${end}`);
+    const fixedCreated = await ensureFixedSettlements(client, insertRes.rows[0].id);
+
+    await insertAudit(
+      client,
+      "admin",
+      session.name,
+      "Período abierto",
+      `${start} a ${end}${fixedCreated ? ` · ${fixedCreated} liquidaciones de personal fijo` : ""}`
+    );
     return { id: insertRes.rows[0].id, start, end };
   });
 }
@@ -63,6 +72,9 @@ export async function closeOpenPeriod() {
     const period = periodRes.rows[0];
 
     await client.query(`UPDATE production_periods SET status = 'cerrado' WHERE id = $1`, [period.id]);
+
+    // El personal fijo siempre debe tener su liquidación manual en el corte.
+    await ensureFixedSettlements(client, period.id);
 
     const recordsRes = await client.query(
       `SELECT pr.employee_id, e.name AS employee_name, pr.operation_name, pr.rate, pr.qty, pr.total,
@@ -127,12 +139,32 @@ export async function closeOpenPeriod() {
       }
     }
 
+    // Liquidaciones que ya existen en el período (personal fijo / manuales):
+    // no se recrean, solo se les aplican las novedades registradas.
+    const existingRes = await client.query(
+      `SELECT id, employee_id, total FROM settlements WHERE period_id = $1`,
+      [period.id]
+    );
+    const existingByEmployee = new Map<string, { id: string; total: number }>(
+      existingRes.rows.map((r: any) => [r.employee_id, { id: r.id, total: Number(r.total) }])
+    );
+
     let count = 0;
     for (const [employeeId, bucket] of byEmployee.entries()) {
       const lines = Array.from(bucket.lines.values());
       const novedades = novedadesByEmployee.get(employeeId) || [];
       const delta = novedades.reduce((s, n) => s + n.amount * novedadSign(n.concept), 0);
       const netTotal = bucket.total + delta;
+
+      const existing = existingByEmployee.get(employeeId);
+      if (existing) {
+        await client.query(`UPDATE settlements SET deductions = $1, net_total = $2 WHERE id = $3`, [
+          JSON.stringify(novedades),
+          existing.total + delta,
+          existing.id,
+        ]);
+        continue;
+      }
 
       await client.query(
         `INSERT INTO settlements (period_id, employee_id, total, lines, deductions, net_total, sealed)
@@ -195,8 +227,10 @@ export async function reopenPeriod(periodId: string) {
       `UPDATE production_records SET status = 'activo' WHERE period_id = $1 AND status = 'liquidado' RETURNING id`,
       [periodId]
     );
+    // Las liquidaciones manuales (personal fijo) se conservan con su valor;
+    // solo se borran las generadas a partir de la producción.
     const deletedSettlementsRes = await client.query(
-      `DELETE FROM settlements WHERE period_id = $1 RETURNING id`,
+      `DELETE FROM settlements WHERE period_id = $1 AND is_manual = false RETURNING id`,
       [periodId]
     );
     await client.query(`UPDATE production_periods SET status = 'abierto' WHERE id = $1`, [periodId]);

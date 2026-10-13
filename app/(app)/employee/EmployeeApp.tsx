@@ -24,6 +24,8 @@ function fmtDateTime(iso: string) {
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
+    hour12: true,
+    timeZone: "America/Bogota",
   });
 }
 function isEditable(iso: string) {

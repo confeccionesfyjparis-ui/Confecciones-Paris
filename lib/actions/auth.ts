@@ -59,7 +59,7 @@ export async function loginPackager(username: string, password: string) {
 
 export async function loginEmployee(employeeId: string, pin: string) {
   const res = await pool.query(
-    `SELECT id, name, pin_hash, active FROM employees WHERE id = $1`,
+    `SELECT id, name, pin_hash, active FROM employees WHERE id = $1 AND fixed_salary IS NULL`,
     [employeeId]
   );
   if (res.rowCount === 0 || !res.rows[0].active) {
@@ -80,7 +80,7 @@ export async function logout() {
 
 export async function listActiveEmployeesForLogin() {
   const res = await pool.query(
-    `SELECT id, name FROM employees WHERE active = true ORDER BY name`
+    `SELECT id, name FROM employees WHERE active = true AND fixed_salary IS NULL ORDER BY name`
   );
   return res.rows;
 }

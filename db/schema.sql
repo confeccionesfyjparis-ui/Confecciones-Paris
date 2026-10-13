@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS employees (
   name TEXT NOT NULL,
   pin_hash TEXT NOT NULL,
   active BOOLEAN NOT NULL DEFAULT true,
+  fixed_salary NUMERIC(14,2), -- si tiene valor: personal fijo (liquidación manual en cada corte)
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

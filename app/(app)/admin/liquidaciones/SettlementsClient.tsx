@@ -2,7 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { createManualSettlement, deleteManualSettlement } from "@/lib/actions/settlements";
+import { createManualSettlement, deleteManualSettlement, updateManualSettlementAmount } from "@/lib/actions/settlements";
+import { updateFixedBase, addFixedPerson, toggleFixedActive, addMissingFixedToPeriod } from "@/lib/actions/fixed-staff";
 import { addNovedad, addNovedadOpenPeriod, deleteDeduction } from "@/lib/actions/deductions";
 import { NOVEDAD_CONCEPTS } from "@/lib/constants";
 
@@ -30,6 +31,7 @@ type Settlement = {
   period_end: string;
 };
 type Employee = { id: string; name: string; active: boolean };
+type FixedPerson = { id: string; name: string; active: boolean; fixed_salary: number };
 type Period = { id: string; start_date: string; end_date: string; status: string };
 type OpenNovedad = { id: string; employee_id: string; employee_name: string; concept: string; amount: number; note: string | null };
 
@@ -39,12 +41,14 @@ export function SettlementsClient({
   periods,
   openPeriod,
   initialOpenNovedades,
+  fixedStaff,
 }: {
   initialSettlements: Settlement[];
   employees: Employee[];
   periods: Period[];
   openPeriod: { id: string; start_date: string; end_date: string } | null;
   initialOpenNovedades: OpenNovedad[];
+  fixedStaff: FixedPerson[];
 }) {
   const router = useRouter();
   const [openId, setOpenId] = useState<string | null>(null);
@@ -69,12 +73,21 @@ export function SettlementsClient({
   const [openAmount, setOpenAmount] = useState("");
   const [openNote, setOpenNote] = useState("");
 
+  // Personal fijo
+  const [showFixed, setShowFixed] = useState(false);
+  const [baseEdits, setBaseEdits] = useState<Record<string, string>>({});
+  const [newFixedName, setNewFixedName] = useState("");
+  const [newFixedAmount, setNewFixedAmount] = useState("");
+  const [amountEdits, setAmountEdits] = useState<Record<string, string>>({});
+
   const byPeriod = new Map<string, { label: string; periodId: string; items: Settlement[] }>();
   for (const s of initialSettlements) {
     const key = `${s.period_start}_${s.period_end}`;
     if (!byPeriod.has(key)) {
       byPeriod.set(key, {
-        label: `${fmtDateHuman(s.period_start)} – ${fmtDateHuman(s.period_end)}`,
+        label: `${fmtDateHuman(s.period_start)} – ${fmtDateHuman(s.period_end)}${
+          periods.find((p) => p.start_date === s.period_start && p.end_date === s.period_end)?.status === "abierto" ? " · en curso" : ""
+        }`,
         periodId: periods.find((p) => p.start_date === s.period_start && p.end_date === s.period_end)?.id || "",
         items: [],
       });
@@ -187,6 +200,83 @@ export function SettlementsClient({
     });
   }
 
+  function saveSettlementAmount(id: string) {
+    const v = Number(amountEdits[id]);
+    if (!v || v <= 0) {
+      notify("Escribe un valor mayor a cero.", "error");
+      return;
+    }
+    startTransition(async () => {
+      try {
+        await updateManualSettlementAmount(id, v);
+        notify("Valor actualizado.");
+        setAmountEdits((prev) => { const n = { ...prev }; delete n[id]; return n; });
+        router.refresh();
+      } catch (err: any) {
+        notify(err.message || "No se pudo actualizar el valor.", "error");
+      }
+    });
+  }
+
+  function saveBase(id: string) {
+    const v = Number(baseEdits[id]);
+    if (!v || v <= 0) {
+      notify("Escribe un valor mayor a cero.", "error");
+      return;
+    }
+    startTransition(async () => {
+      try {
+        await updateFixedBase(id, v);
+        notify("Valor base actualizado (también en el corte en curso si aún no está sellado).");
+        setBaseEdits((prev) => { const n = { ...prev }; delete n[id]; return n; });
+        router.refresh();
+      } catch (err: any) {
+        notify(err.message || "No se pudo actualizar.", "error");
+      }
+    });
+  }
+
+  function submitNewFixed() {
+    if (!newFixedName.trim() || !Number(newFixedAmount)) {
+      notify("Escribe el nombre y el valor.", "error");
+      return;
+    }
+    startTransition(async () => {
+      try {
+        await addFixedPerson(newFixedName, Number(newFixedAmount));
+        notify("Persona agregada al personal fijo.");
+        setNewFixedName("");
+        setNewFixedAmount("");
+        router.refresh();
+      } catch (err: any) {
+        notify(err.message || "No se pudo agregar.", "error");
+      }
+    });
+  }
+
+  function toggleFixed(id: string) {
+    startTransition(async () => {
+      try {
+        await toggleFixedActive(id);
+        router.refresh();
+      } catch (err: any) {
+        notify(err.message || "No se pudo cambiar el estado.", "error");
+      }
+    });
+  }
+
+  function addMissingFixed(periodId: string) {
+    startTransition(async () => {
+      try {
+        const n = await addMissingFixedToPeriod(periodId);
+        notify(n > 0 ? `Se agregaron ${n} liquidaciones de personal fijo.` : "Todo el personal fijo ya está en este corte.");
+        router.refresh();
+      } catch (err: any) {
+        notify(err.message || "No se pudo agregar.", "error");
+      }
+    });
+  }
+
   function submitOpenNovedad() {
     if (!openEmployeeId || !openAmount) {
       notify("Selecciona el colaborador y escribe el monto.", "error");
@@ -258,6 +348,47 @@ export function SettlementsClient({
           </button>
         </div>
       )}
+
+      <div className="app-card p-4 mb-4">
+        <div className="flex justify-between items-center">
+          <div>
+            <div className="text-[13.5px] font-semibold text-[var(--navy)]">Personal fijo ({fixedStaff.filter((f) => f.active).length})</div>
+            <div className="text-xs text-[var(--muted)] mt-0.5">
+              Aparecen siempre en cada corte con su valor base. Cambia el valor base aquí, o edita el valor de un corte puntual dentro de su liquidación.
+            </div>
+          </div>
+          <button className="ghost-btn" onClick={() => setShowFixed((v) => !v)}>{showFixed ? "Ocultar" : "Ver / editar"}</button>
+        </div>
+        {showFixed && (
+          <div className="mt-3 flex flex-col gap-1.5">
+            {fixedStaff.map((f) => (
+              <div key={f.id} className="flex justify-between items-center gap-2 px-3 py-2 rounded-lg" style={{ background: "#F7F1E3", opacity: f.active ? 1 : 0.55 }}>
+                <div className="text-[13px] font-semibold">{f.name}{!f.active && " (inactiva)"}</div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    className="in"
+                    style={{ width: 120, height: 34 }}
+                    value={baseEdits[f.id] ?? String(f.fixed_salary)}
+                    onChange={(e) => setBaseEdits((prev) => ({ ...prev, [f.id]: e.target.value }))}
+                  />
+                  {baseEdits[f.id] !== undefined && Number(baseEdits[f.id]) !== f.fixed_salary && (
+                    <button className="bg-[var(--navy)] text-white rounded-lg px-3 py-1.5 text-[12.5px] font-semibold" disabled={isPending} onClick={() => saveBase(f.id)}>
+                      Guardar
+                    </button>
+                  )}
+                  <button className="ghost-btn" disabled={isPending} onClick={() => toggleFixed(f.id)}>{f.active ? "Desactivar" : "Activar"}</button>
+                </div>
+              </div>
+            ))}
+            <div className="grid grid-cols-[1fr_130px_auto] gap-2 mt-2">
+              <input className="in" placeholder="Nueva persona fija" value={newFixedName} onChange={(e) => setNewFixedName(e.target.value)} />
+              <input type="number" className="in" placeholder="Valor" value={newFixedAmount} onChange={(e) => setNewFixedAmount(e.target.value)} />
+              <button className="bg-[var(--navy)] text-white rounded-lg px-3.5 text-[13px] font-semibold" disabled={isPending} onClick={submitNewFixed}>Agregar</button>
+            </div>
+          </div>
+        )}
+      </div>
 
       {openPeriod && (
         <div className="app-card p-4 mb-4">
@@ -342,6 +473,11 @@ export function SettlementsClient({
                 </div>
                 <div className="flex items-center gap-2">
                   {group.periodId && isExpanded && (
+                    <button className="ghost-btn" disabled={isPending} onClick={(e) => { e.stopPropagation(); addMissingFixed(group.periodId); }}>
+                      Agregar personal fijo faltante
+                    </button>
+                  )}
+                  {group.periodId && isExpanded && (
                     <button className="ghost-btn" onClick={(e) => { e.stopPropagation(); downloadExcelForPeriod(group.periodId); }}>
                       Descargar Excel de este período
                     </button>
@@ -384,6 +520,22 @@ export function SettlementsClient({
                                 <div className="font-medium">{fmtCOP(l.total)}</div>
                               </div>
                             ))}
+
+                            {s.is_manual && !s.sealed && (
+                              <div className="flex items-center gap-2 mt-2" onClick={(e) => e.stopPropagation()}>
+                                <input
+                                  type="number"
+                                  className="in"
+                                  style={{ width: 140, height: 34 }}
+                                  placeholder="Nuevo valor"
+                                  value={amountEdits[s.id] ?? ""}
+                                  onChange={(e) => setAmountEdits((prev) => ({ ...prev, [s.id]: e.target.value }))}
+                                />
+                                <button className="ghost-btn" disabled={isPending} onClick={() => saveSettlementAmount(s.id)}>
+                                  Cambiar valor
+                                </button>
+                              </div>
+                            )}
 
                             {s.deductions && s.deductions.length > 0 && (
                               <div className="mt-2 pt-2 border-t border-[var(--card-border)]">

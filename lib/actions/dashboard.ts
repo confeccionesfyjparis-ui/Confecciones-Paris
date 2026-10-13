@@ -38,7 +38,7 @@ export async function getDashboardData() {
 
   let totalPeriod = 0;
   let unitsPeriod = 0;
-  let topEmployees: { name: string; total: number }[] = [];
+  let topEmployees: { id: string; name: string; total: number }[] = [];
   let topOperations: { name: string; processed: number; total: number }[] = [];
   let revenuePeriod = 0;
   let missingPriceGarments: string[] = [];
@@ -58,13 +58,15 @@ export async function getDashboardData() {
     }
 
     const byEmployee = new Map<string, number>();
+    const employeeIds = new Map<string, string>();
     const byOperation = new Map<string, number>();
     for (const r of periodRecordsRes.rows) {
       byEmployee.set(r.employee_name, (byEmployee.get(r.employee_name) || 0) + Number(r.total));
+      employeeIds.set(r.employee_name, r.employee_id);
       byOperation.set(r.operation_name, (byOperation.get(r.operation_name) || 0) + r.qty);
     }
     topEmployees = Array.from(byEmployee.entries())
-      .map(([name, total]) => ({ name, total }))
+      .map(([name, total]) => ({ id: employeeIds.get(name)!, name, total }))
       .sort((a, b) => b.total - a.total);
 
     // Para "Operaciones con mayor producción" mostramos producido/disponible
@@ -131,7 +133,7 @@ export async function getDashboardData() {
     missingPriceGarments = Array.from(missing);
   }
 
-  const activeEmployeesRes = await pool.query(`SELECT COUNT(*) FROM employees WHERE active = true`);
+  const activeEmployeesRes = await pool.query(`SELECT COUNT(*) FROM employees WHERE active = true AND fixed_salary IS NULL`);
   const activeEmployees = Number(activeEmployeesRes.rows[0].count);
 
   const alertsRes = await pool.query(

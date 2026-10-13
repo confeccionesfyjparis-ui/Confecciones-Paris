@@ -4,6 +4,8 @@ import { SettlementError } from "@/lib/errors";
 import { pool, withTransaction } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { insertAudit } from "@/lib/audit";
+import { novedadSign } from "@/lib/constants";
+import { fixedLine } from "@/lib/fixed";
 
 
 export async function getSettlements() {
@@ -118,5 +120,42 @@ export async function sealSettlement(settlementId: string) {
     const emp = await client.query(`SELECT name FROM employees WHERE id = $1`, [res.rows[0].employee_id]);
     await insertAudit(client, "admin", session.name, "Liquidación sellada", emp.rows[0]?.name);
     return { alreadySealed: false };
+  });
+}
+
+/** Cambia el valor de una liquidación manual / de personal fijo (si aún no está sellada). */
+export async function updateManualSettlementAmount(settlementId: string, amount: number) {
+  const session = await requireAdmin();
+  const value = Number(amount);
+  if (!Number.isFinite(value) || value <= 0) throw new SettlementError("El valor debe ser mayor a cero.");
+
+  return withTransaction(async (client) => {
+    const res = await client.query(
+      `SELECT s.id, s.is_manual, s.sealed, s.total, s.deductions, e.name AS employee_name
+       FROM settlements s JOIN employees e ON e.id = s.employee_id
+       WHERE s.id = $1 FOR UPDATE OF s`,
+      [settlementId]
+    );
+    if (res.rowCount === 0) throw new SettlementError("Liquidación no encontrada.");
+    const s = res.rows[0];
+    if (!s.is_manual) throw new SettlementError("Solo se puede editar el valor de liquidaciones manuales.");
+    if (s.sealed) {
+      throw new SettlementError(
+        "Esta liquidación ya tiene el PDF generado (sellada). Elimínala y vuelve a crearla si necesitas cambiar el valor."
+      );
+    }
+    const deductions: { concept: string; amount: number }[] = s.deductions || [];
+    const delta = deductions.reduce((sum, d) => sum + Number(d.amount) * novedadSign(d.concept), 0);
+    await client.query(
+      `UPDATE settlements SET total = $1, lines = $2, net_total = $3 WHERE id = $4`,
+      [value, JSON.stringify(fixedLine(value)), value + delta, settlementId]
+    );
+    await insertAudit(
+      client,
+      "admin",
+      session.name,
+      "Valor de liquidación manual editado",
+      `${s.employee_name}: ${Number(s.total)} → ${value}`
+    );
   });
 }

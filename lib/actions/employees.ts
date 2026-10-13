@@ -10,10 +10,11 @@ function randomPin() {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
-export async function getEmployees() {
+export async function getEmployees(includeFixed: boolean = false) {
   await requireAdmin();
   const res = await pool.query(
-    `SELECT id, name, active, created_at FROM employees ORDER BY name`
+    `SELECT id, name, active, created_at, fixed_salary FROM employees
+     ${includeFixed ? "" : "WHERE fixed_salary IS NULL"} ORDER BY name`
   );
   return res.rows;
 }

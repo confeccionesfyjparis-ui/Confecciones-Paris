@@ -2,7 +2,7 @@ import { getAuditLogs } from "@/lib/actions/audit";
 
 function fmtDateTime(iso: string) {
   const d = new Date(iso);
-  return d.toLocaleString("es-CO", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleString("es-CO", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "America/Bogota" });
 }
 
 export default async function AuditPage() {

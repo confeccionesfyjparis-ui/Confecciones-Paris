@@ -7,7 +7,7 @@ import { registerPackaging } from "@/lib/actions/packaging";
 
 function fmtDateTime(iso: string) {
   const d = new Date(iso);
-  return d.toLocaleString("es-CO", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleString("es-CO", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "America/Bogota" });
 }
 
 type Order = {
