@@ -97,6 +97,62 @@ async function ensureOpenFor(client: any, _employeeId: string) {
   if (p.rowCount > 0) await ensureFixedSettlements(client, p.rows[0].id);
 }
 
+/**
+ * Elimina a una persona fija que ya no trabaja en el taller.
+ * - La quita de la liquidación del corte abierto (si aún no está sellada) y borra sus novedades pendientes de ese corte.
+ * - Si no tiene ningún otro historial, se borra del todo.
+ * - Si tiene historial (liquidaciones de cortes anteriores), queda "retirada": no se agrega a nuevos cortes,
+ *   pero sus liquidaciones pasadas se conservan para la contabilidad.
+ */
+export async function deleteFixedPerson(employeeId: string) {
+  const session = await requireAdmin();
+  return withTransaction(async (client) => {
+    const emp = await client.query(
+      `SELECT id, name FROM employees WHERE id = $1 AND fixed_salary IS NOT NULL FOR UPDATE`,
+      [employeeId]
+    );
+    if (emp.rowCount === 0) throw new SettlementError("Persona fija no encontrada.");
+    const name = emp.rows[0].name;
+
+    const open = await client.query(`SELECT id FROM production_periods WHERE status = 'abierto' LIMIT 1`);
+    if ((open.rowCount ?? 0) > 0) {
+      const sealed = await client.query(
+        `SELECT 1 FROM settlements WHERE period_id = $1 AND employee_id = $2 AND sealed = true`,
+        [open.rows[0].id, employeeId]
+      );
+      if ((sealed.rowCount ?? 0) > 0) {
+        throw new SettlementError(
+          "Su liquidación del corte en curso ya tiene el PDF generado (sellada). Elimina esa liquidación primero."
+        );
+      }
+      await client.query(`DELETE FROM settlements WHERE period_id = $1 AND employee_id = $2 AND is_manual = true`, [
+        open.rows[0].id,
+        employeeId,
+      ]);
+      await client.query(`DELETE FROM deductions WHERE period_id = $1 AND employee_id = $2`, [open.rows[0].id, employeeId]);
+    }
+
+    const history = await client.query(
+      `SELECT (SELECT COUNT(*) FROM settlements WHERE employee_id = $1)
+            + (SELECT COUNT(*) FROM production_records WHERE employee_id = $1)
+            + (SELECT COUNT(*) FROM deductions WHERE employee_id = $1) AS n`,
+      [employeeId]
+    );
+    const hasHistory = Number(history.rows[0].n) > 0;
+
+    if (hasHistory) {
+      await client.query(`UPDATE employees SET active = false WHERE id = $1`, [employeeId]);
+    } else {
+      await client.query(`DELETE FROM employees WHERE id = $1`, [employeeId]);
+    }
+    await insertAudit(
+      client, "admin", session.name, "Persona fija eliminada",
+      `${name}${hasHistory ? " (retirada, se conserva su historial)" : ""}`
+    );
+    return { deleted: !hasHistory };
+  });
+}
+
 /** Activa / desactiva a una persona fija (las inactivas no se agregan a nuevos cortes). */
 export async function toggleFixedActive(employeeId: string) {
   const session = await requireAdmin();

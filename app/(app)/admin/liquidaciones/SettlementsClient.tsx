@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { createManualSettlement, deleteManualSettlement, updateManualSettlementAmount } from "@/lib/actions/settlements";
-import { updateFixedBase, addFixedPerson, toggleFixedActive, addMissingFixedToPeriod } from "@/lib/actions/fixed-staff";
+import { updateFixedBase, addFixedPerson, toggleFixedActive, addMissingFixedToPeriod, deleteFixedPerson } from "@/lib/actions/fixed-staff";
 import { addNovedad, addNovedadOpenPeriod, deleteDeduction } from "@/lib/actions/deductions";
 import { NOVEDAD_CONCEPTS } from "@/lib/constants";
 
@@ -75,6 +75,7 @@ export function SettlementsClient({
 
   // Personal fijo
   const [showFixed, setShowFixed] = useState(false);
+  const [showRetired, setShowRetired] = useState(false);
   const [baseEdits, setBaseEdits] = useState<Record<string, string>>({});
   const [newFixedName, setNewFixedName] = useState("");
   const [newFixedAmount, setNewFixedAmount] = useState("");
@@ -265,6 +266,19 @@ export function SettlementsClient({
     });
   }
 
+  function removeFixed(f: FixedPerson) {
+    if (!window.confirm(`¿Eliminar a ${f.name} del personal fijo? Dejará de aparecer en los cortes (su historial pasado se conserva).`)) return;
+    startTransition(async () => {
+      try {
+        const r = await deleteFixedPerson(f.id);
+        notify(r.deleted ? `${f.name} eliminada.` : `${f.name} quedó retirada; sus liquidaciones pasadas se conservan.`);
+        router.refresh();
+      } catch (err: any) {
+        notify(err.message || "No se pudo eliminar.", "error");
+      }
+    });
+  }
+
   function addMissingFixed(periodId: string) {
     startTransition(async () => {
       try {
@@ -361,7 +375,7 @@ export function SettlementsClient({
         </div>
         {showFixed && (
           <div className="mt-3 flex flex-col gap-1.5">
-            {fixedStaff.map((f) => (
+            {fixedStaff.filter((f) => f.active || showRetired).map((f) => (
               <div key={f.id} className="flex justify-between items-center gap-2 px-3 py-2 rounded-lg" style={{ background: "#F7F1E3", opacity: f.active ? 1 : 0.55 }}>
                 <div className="text-[13px] font-semibold">{f.name}{!f.active && " (inactiva)"}</div>
                 <div className="flex items-center gap-2">
@@ -377,10 +391,25 @@ export function SettlementsClient({
                       Guardar
                     </button>
                   )}
-                  <button className="ghost-btn" disabled={isPending} onClick={() => toggleFixed(f.id)}>{f.active ? "Desactivar" : "Activar"}</button>
+                  {!f.active && (
+                    <button className="ghost-btn" disabled={isPending} onClick={() => toggleFixed(f.id)}>Reactivar</button>
+                  )}
+                  <button
+                    className="ghost-btn"
+                    style={{ color: "var(--red)", borderColor: "var(--red)" }}
+                    disabled={isPending}
+                    onClick={() => removeFixed(f)}
+                  >
+                    Eliminar
+                  </button>
                 </div>
               </div>
             ))}
+            {fixedStaff.some((f) => !f.active) && (
+              <button className="text-xs text-[var(--muted)] underline self-start" onClick={() => setShowRetired((v) => !v)}>
+                {showRetired ? "Ocultar retirados" : `Ver retirados (${fixedStaff.filter((f) => !f.active).length})`}
+              </button>
+            )}
             <div className="grid grid-cols-[1fr_130px_auto] gap-2 mt-2">
               <input className="in" placeholder="Nueva persona fija" value={newFixedName} onChange={(e) => setNewFixedName(e.target.value)} />
               <input type="number" className="in" placeholder="Valor" value={newFixedAmount} onChange={(e) => setNewFixedAmount(e.target.value)} />
