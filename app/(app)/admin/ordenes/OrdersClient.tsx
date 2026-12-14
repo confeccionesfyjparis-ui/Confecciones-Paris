@@ -258,6 +258,19 @@ export function OrdersClient({ initialOrders, garments }: { initialOrders: Order
                         {NEXT_LABEL[o.status]}
                       </button>
                     )}
+                    {(o.status === "cerrada" || o.status === "terminada") && (
+                      <button
+                        className="border border-[var(--mustard)] text-[var(--navy)] rounded-lg px-3.5 py-2 text-[13px] font-semibold"
+                        disabled={isPending}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!confirm(`¿Reabrir la orden ${o.number}? Volverá a "En producción" y se podrá seguir registrando.`)) return;
+                          changeStatus(o.id, "en_produccion");
+                        }}
+                      >
+                        Reabrir orden
+                      </button>
+                    )}
                     <button
                       className="border border-[var(--red)] text-[var(--red)] rounded-lg px-3.5 py-2 text-[13px] font-semibold"
                       onClick={(e) => {

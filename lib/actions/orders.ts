@@ -83,7 +83,7 @@ export async function setOrderStatus(orderId: string, status: string) {
     const res = await client.query(
       status === "cerrada"
         ? `UPDATE production_orders SET status = $1, closed_at = now() WHERE id = $2 RETURNING number`
-        : `UPDATE production_orders SET status = $1 WHERE id = $2 RETURNING number`,
+        : `UPDATE production_orders SET status = $1, closed_at = NULL WHERE id = $2 RETURNING number`,
       [status, orderId]
     );
     if (res.rowCount === 0) throw new OrderError("Orden no encontrada.");
